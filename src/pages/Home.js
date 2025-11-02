@@ -1,59 +1,97 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import api from "../api/api";
+import {
+  Container, Grid, Card, CardContent, Typography, TextField, Pagination, Box, CircularProgress
+} from "@mui/material";
+
+function useDebounced(value, delay = 500) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
 
 export default function Home() {
   const [spots, setSpots] = useState([]);
   const [term, setTerm] = useState("");
+  const debouncedTerm = useDebounced(term, 500);
   const [page, setPage] = useState(1);
-  const [pageSize] = useState(10);
-  const [totalEmpty, setTotalEmpty] = useState(false);
+  const pageSize = 6;
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
 
   useEffect(() => {
-    const q = new URLSearchParams({ term: term || "", page, pageSize }).toString();
+    let mounted = true;
+    setLoading(true);
+    const q = new URLSearchParams({ term: debouncedTerm || "", page, pageSize }).toString();
     api.get(`/tourist-spots?${q}`)
       .then(res => {
-        // Assumimos que sua API retorna lista direta; se retornar {items,total}, ajuste aqui.
+        if (!mounted) return;
         const data = res.data;
-        setSpots(Array.isArray(data) ? data : data.items || []);
-        setTotalEmpty(Array.isArray(data) ? (data.length === 0) : ((data.items || []).length === 0));
+        const items = Array.isArray(data) ? data : data.items || [];
+        setSpots(items);
+        setHasMore(items.length === pageSize);
       })
       .catch(() => {
+        if (!mounted) return;
         setSpots([]);
-        setTotalEmpty(true);
-      });
-  }, [term, page, pageSize]);
+        setHasMore(false);
+      })
+      .finally(() => mounted && setLoading(false));
+    return () => { mounted = false; };
+  }, [debouncedTerm, page]);
+
+  const totalPagesEstimate = useMemo(() => (hasMore ? page + 1 : page), [page, hasMore]);
 
   return (
-    <div>
-      <h1>Pontos Turísticos</h1>
-      <div style={{ marginBottom: 12 }}>
-        <input
-          placeholder="Digite um termo para buscar (nome, descrição, localização)..."
+    <Container sx={{ mt: 4 }}>
+      <Box sx={{ mb: 3 }}>
+        <TextField
+          fullWidth
+          label="Digite um termo para buscar (nome, descrição, localização)"
           value={term}
-          onChange={e => { setTerm(e.target.value); setPage(1); }}
-          style={{ width: "60%", padding: 8 }}
+          onChange={(e) => { setTerm(e.target.value); setPage(1); }}
         />
-      </div>
+      </Box>
 
-      {totalEmpty ? (
-        <p>Não encontrei nenhum resultado para a sua busca :(</p>
+      {loading ? (
+        <Box sx={{ display: "flex", justifyContent: "center", mt: 6 }}><CircularProgress /></Box>
+      ) : spots.length === 0 ? (
+        <Typography>Não encontrei nenhum resultado para a sua busca :(</Typography>
       ) : (
-        <ul>
+        <Grid container spacing={2}>
           {spots.map(s => (
-            <li key={s.id} style={{ marginBottom: 10 }}>
-              <strong>{s.name}</strong> — {s.location} — {s.city}/{s.state} {" "}
-              <Link to={`/details/${s.id}`}>ver detalhes</Link>
-            </li>
+            <Grid item xs={12} md={6} key={s.id}>
+              <Card variant="outlined">
+                <CardContent>
+                  <Typography variant="h6">{s.name}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    {s.location} — {s.city}/{s.state}
+                  </Typography>
+                  <Typography variant="body2">
+                    {s.description.length > 120 ? s.description.slice(0, 120) + "..." : s.description}
+                  </Typography>
+                  <Box sx={{ mt: 2 }}>
+                    <Link to={`/details/${s.id}`}>ver detalhes</Link>
+                  </Box>
+                </CardContent>
+              </Card>
+            </Grid>
           ))}
-        </ul>
+        </Grid>
       )}
 
-      <div style={{ marginTop: 16 }}>
-        <button onClick={() => setPage(p => Math.max(1, p - 1))}>Voltar</button>
-        <span style={{ margin: "0 12px" }}>Página {page}</span>
-        <button onClick={() => setPage(p => p + 1)}>Avançar</button>
-      </div>
-    </div>
+      <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
+        <Pagination
+          count={totalPagesEstimate}
+          page={page}
+          onChange={(_, v) => setPage(v)}
+          color="primary"
+        />
+      </Box>
+    </Container>
   );
 }
